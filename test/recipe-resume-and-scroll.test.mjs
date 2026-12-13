@@ -225,6 +225,24 @@ test("leaving the view forgets the card's own remembered recipe, not another car
   assert.ok(cards.storage.has(KEY));
 });
 
+test("Home Assistant suspending the hidden panel keeps the remembered recipe", async () => {
+  // After five minutes in the background Home Assistant removes the panel from the page
+  // (disconnectedCallback) and appends it again on wake; the page may be discarded meanwhile.
+  const { card, cards } = cookCard();
+  card._recipeResumeTried = true;
+  await card._openRecipe("pancakes");
+  card._modal = "cook";
+  card._cookIndex = 2;
+  card._render();
+  cards.document.visibilityState = "hidden";
+  try {
+    card.disconnectedCallback();
+  } finally {
+    cards.document.visibilityState = "visible";
+  }
+  assert.equal(JSON.parse(cards.storage.get(KEY)).step, 2);
+});
+
 test("a remembered recipe dated in the future is not reopened and is dropped", async () => {
   const { card, cards } = cookCard();
   cards.storage.set(

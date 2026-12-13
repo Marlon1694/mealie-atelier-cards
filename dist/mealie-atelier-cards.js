@@ -15796,7 +15796,9 @@ class MealieAtelierCard extends HTMLElement {
     document.removeEventListener("visibilitychange", this._boundVisibility);
     // Leaving the view with a dialog open is navigation, not a reload (a reload never gets here): forget it.
     // The next render writes it again if this element is connected with its dialog still open.
-    if (this._recipeRemembered) {
+    // While the page is hidden it is not navigation: Home Assistant takes the panel out of the page after
+    // five minutes in the background and puts it back on wake, and the page may be discarded meanwhile.
+    if (this._recipeRemembered && document.visibilityState !== "hidden") {
       this._recipeRemembered = "";
       try {
         localStorage.removeItem(RESUME_KEY);
