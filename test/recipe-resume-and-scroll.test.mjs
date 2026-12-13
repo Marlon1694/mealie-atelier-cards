@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { loadCards, makeCard } from "./support/card-harness.mjs";
 
@@ -151,9 +150,103 @@ test("a remembered step past the end lands on the last step", async () => {
   assert.equal(card._cookIndex, 2);
 });
 
-test("the scroll position of a dialog's own text column survives a re-render", () => {
+test("the dialog's text column keeps its scroll on a re-render, a different dialog starts at the top", () => {
   // In landscape the recipe dialog scrolls in its text column, not in the dialog itself.
-  const source = readFileSync(new URL("../src/card-core.template.js", import.meta.url), "utf8");
-  const list = source.match(/const scrollClasses = \[([\s\S]*?)\];/)[1];
-  assert.match(list, /"\.modal > \.modal-content"/);
+  const card = makeCard(loadCards());
+  card._data = { recipes: { items: [] }, mealplan: [], shopping: { lists: [], items: [] } };
+  card._detail = { ...recipe };
+  card._modal = "recipe";
+  const column = { scrollTop: 0, scrollLeft: 0 };
+  card.shadowRoot.querySelector = (sel) => (sel === ".modal > .modal-content" ? column : null);
+  // Building the dialog markup is where the real DOM swaps its elements: the new column starts at the top.
+  const modalHtml = card._modalHtml;
+  card._modalHtml = function () {
+    column.scrollTop = 0;
+    return modalHtml.call(this);
+  };
+  card._render();
+  column.scrollTop = 300;
+  card._render();
+  assert.equal(column.scrollTop, 300);
+  card._modal = "cook";
+  column.scrollTop = 300;
+  card._render();
+  assert.equal(column.scrollTop, 0);
+});
+
+test("a card without a dialog leaves another card's remembered recipe alone", async () => {
+  const { card: first, cards } = cookCard();
+  first._recipeResumeTried = true;
+  await first._openRecipe("pancakes");
+  first._render();
+  const entry = cards.storage.get(KEY);
+  assert.ok(entry);
+  const { card: second } = cookCard(cards);
+  second._recipeResumeTried = true;
+  second._render();
+  second._recipeRemember();
+  assert.equal(cards.storage.get(KEY), entry);
+  // The real handler: the screen goes off while this card has no dialog.
+  second.connectedCallback();
+  cards.document.visibilityState = "hidden";
+  cards.listeners.get("visibilitychange")();
+  assert.equal(cards.storage.get(KEY), entry);
+});
+
+test("the screen going off notes the open dialog's scroll through the real handler", async () => {
+  const { card, cards } = cookCard();
+  const text = { scrollTop: 250 };
+  card.shadowRoot.querySelector = (sel) => (sel === ".modal > .modal-content" ? text : null);
+  card._recipeResumeTried = true;
+  await card._openRecipe("pancakes");
+  card._render();
+  card.connectedCallback();
+  cards.document.visibilityState = "hidden";
+  cards.listeners.get("visibilitychange")();
+  assert.deepEqual(JSON.parse(cards.storage.get(KEY)).scroll, { ".modal > .modal-content": 250 });
+  cards.document.visibilityState = "visible";
+});
+
+test("leaving the view forgets the card's own remembered recipe, not another card's", async () => {
+  const { card, cards } = cookCard();
+  card._recipeResumeTried = true;
+  await card._openRecipe("pancakes");
+  card._render();
+  assert.ok(cards.storage.has(KEY));
+  card.disconnectedCallback();
+  assert.equal(cards.storage.has(KEY), false);
+  // Connected again with the dialog still open: the next render writes it back.
+  card._render();
+  assert.ok(cards.storage.has(KEY));
+
+  const { card: other } = cookCard(cards);
+  other._recipeResumeTried = true;
+  other.disconnectedCallback();
+  assert.ok(cards.storage.has(KEY));
+});
+
+test("a remembered recipe dated in the future is not reopened and is dropped", async () => {
+  const { card, cards } = cookCard();
+  cards.storage.set(
+    KEY,
+    JSON.stringify({
+      slug: "pancakes",
+      mode: card._config.mode || "",
+      at: Date.now() + 60 * 60 * 1000,
+    }),
+  );
+  await card._recipeResume();
+  assert.equal(card._modal, null);
+  assert.equal(cards.storage.has(KEY), false);
+});
+
+test("a remembered recipe that no longer opens leaves no error banner", async () => {
+  const { card, cards } = cookCard();
+  cards.storage.set(
+    KEY,
+    JSON.stringify({ slug: "gone", mode: card._config.mode || "", at: Date.now() }),
+  );
+  await card._recipeResume();
+  assert.equal(card._modal, null);
+  assert.equal(card._error, "");
 });

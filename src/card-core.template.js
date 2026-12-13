@@ -435,6 +435,8 @@ class MealieAtelierCard extends HTMLElement {
     this._timerAnnouncement = "";
     this._providerTruncated = false;
     this._wakeLock = AtelierWakeLock.create();
+    /** The remembered-dialog entry this card last wrote ("" when it holds none), so it never erases another card's. */
+    this._recipeRemembered = "";
     this._boundVisibility = () => {
       if (document.visibilityState === "visible") this._wakeLock.resume();
       // The screen goes off: note the open recipe with its scroll, in case the page is discarded.
@@ -702,6 +704,14 @@ class MealieAtelierCard extends HTMLElement {
     document.removeEventListener("keydown", this._boundPageKeyDown);
     document.removeEventListener("pointerdown", this._boundBookOutside);
     document.removeEventListener("visibilitychange", this._boundVisibility);
+    // Leaving the view with a dialog open is navigation, not a reload (a reload never gets here): forget it.
+    // The next render writes it again if this element is connected with its dialog still open.
+    if (this._recipeRemembered) {
+      this._recipeRemembered = "";
+      try {
+        localStorage.removeItem(RESUME_KEY);
+      } catch {}
+    }
     this._schemeQuery?.removeEventListener?.("change", this._boundScheme);
     this._wakeLock.set(false);
     this.shadowRoot.removeEventListener("focusin", this._boundCookBarFocus);
@@ -2499,7 +2509,13 @@ class MealieAtelierCard extends HTMLElement {
         }
         entry.scroll = scroll;
       }
-    } else if (!this._recipeResumeTried || this._modal === "loading") return;
+    } else if (
+      hidden ||
+      !this._recipeRemembered ||
+      !this._recipeResumeTried ||
+      this._modal === "loading"
+    )
+      return; // nothing of its own to forget: another card's entry stays
     const text = entry ? JSON.stringify(entry) : "";
     if (!hidden && text === this._recipeRemembered) return;
     this._recipeRemembered = text;
@@ -2517,7 +2533,9 @@ class MealieAtelierCard extends HTMLElement {
       saved = JSON.parse(localStorage.getItem(RESUME_KEY) || "null");
     } catch {}
     if (!saved || typeof saved.slug !== "string" || !saved.slug) return;
-    if (!(Date.now() - Number(saved.at) < RESUME_MAX_AGE_MS)) {
+    // A little clock skew is fine; an entry dated in the future would never expire.
+    const age = Date.now() - Number(saved.at);
+    if (!(age >= -60000 && age < RESUME_MAX_AGE_MS)) {
       try {
         localStorage.removeItem(RESUME_KEY);
       } catch {}
@@ -2532,7 +2550,14 @@ class MealieAtelierCard extends HTMLElement {
     if (this._modal) return;
     if (MODES.includes(saved.view)) this._view = saved.view;
     await this._openRecipe(saved.slug);
-    if (this._modal !== "recipe" || this._detail?.slug !== saved.slug) return;
+    if (this._modal !== "recipe" || this._detail?.slug !== saved.slug) {
+      // The recipe no longer opens (deleted, Bridge error): nobody asked for that error banner.
+      if (!this._modal) {
+        this._error = "";
+        this._render();
+      }
+      return;
+    }
     const indices = (list) =>
       (Array.isArray(list) ? list : []).filter((n) => Number.isInteger(n) && n >= 0);
     for (const n of indices(saved.steps)) this._checkedSteps.add(n);

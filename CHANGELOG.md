@@ -7,7 +7,7 @@ All notable changes to Mealie Atelier Cards, the standalone web app and the demo
 ### Fixed
 
 - Recipe dialog in landscape (phones and tablets): + or − on the servings keeps the scroll position instead of jumping back to the top.
-- An open recipe survives a reload: when a phone or tablet locks and the app reloads the dashboard on wake, the recipe opens again with its amount, ticked ingredients and scroll position, and cook mode at the same step (for up to three hours, on that device).
+- An open recipe or cook step comes back after the phone locks and the app reloads, with amount, ticks and scroll (up to three hours, on that device).
 
 ## [0.14.1] - 2026-12-11
 
