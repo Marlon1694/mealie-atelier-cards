@@ -154,6 +154,10 @@ const imageOk = (v) =>
     /^\.\.?\/(food|photos)\/[a-z0-9-]+\.webp$/.test(v))
     ? v
     : "";
+/** Where an open cooking dialog is remembered, so a reload (a phone that locked) can bring it back. */
+const COOK_RESUME_KEY = "mealie-atelier:cook";
+/** A remembered cooking dialog older than this is not brought back: that meal is over. */
+const COOK_RESUME_MAX_AGE_MS = 3 * 60 * 60 * 1000;
 /** Width of the fade and of the scroll padding at the phone rail edges, in px (see the CSS). */
 const NAV_EDGE = 12;
 const asArray = (v) => (Array.isArray(v) ? v : []);
@@ -1175,6 +1179,7 @@ class MealieAtelierCard extends HTMLElement {
     } finally {
       this._busy = false;
       this._render();
+      if (!this._cookResumeTried && !this._loadFailed) void this._cookResume();
       // BEGIN feature H: offline queue replay after status is known
       this._offlineReplayLater();
       // END feature H
@@ -1691,6 +1696,9 @@ class MealieAtelierCard extends HTMLElement {
       ".studio-book-list",
       ".command-list",
       ".modal",
+      // In landscape (phone or tablet) the recipe dialog splits into photo and text, and the text
+      // column scrolls instead of the dialog: without it, + or − on the servings jumped to the top.
+      ".modal > .modal-content",
     ];
     // The grid can appear without a view change (skeleton to data, or the "today" button).
     const gridBefore = Boolean(this.shadowRoot.querySelector(".week-grid"));
@@ -1698,7 +1706,7 @@ class MealieAtelierCard extends HTMLElement {
     const scrolls = viewChanged
       ? []
       : scrollClasses
-          .filter((selector) => !(modalChanged && selector === ".modal"))
+          .filter((selector) => !(modalChanged && selector.startsWith(".modal")))
           .map((selector) => {
             const el = this.shadowRoot.querySelector(selector);
             return { selector, top: el?.scrollTop || 0, left: el?.scrollLeft || 0 };
@@ -1768,6 +1776,7 @@ class MealieAtelierCard extends HTMLElement {
     this._lastRenderedView = this._view;
     this._lastRenderedTheme = theme;
     this._lastRenderedModal = this._modal;
+    this._cookRemember();
     if (navEndPad) this._keepNavEndPad(navEndPad);
     if (!viewChanged)
       for (const snap of scrolls) {
@@ -2457,6 +2466,63 @@ class MealieAtelierCard extends HTMLElement {
     } catch {
       return false;
     }
+  }
+  /**
+   * Remembers the open cooking dialog (recipe, step, amount) on this device and forgets it once
+   * cooking ends. A phone that locks while cooking often reloads the dashboard when it wakes up:
+   * Home Assistant's app and Safari both discard a page in the background.
+   */
+  _cookRemember() {
+    let entry = null;
+    if (this._modal === "cook" && this._detail?.slug) {
+      const slug = this._detail.slug;
+      entry = {
+        slug,
+        step: this._cookIndex,
+        servings: this._servings?.slug === slug ? this._servings.value : null,
+        mode: this._config?.mode || "",
+      };
+    } else if (!this._cookResumeTried || this._modal === "loading") return;
+    const text = entry ? JSON.stringify(entry) : "";
+    if (text === this._cookRemembered) return;
+    this._cookRemembered = text;
+    try {
+      if (entry)
+        localStorage.setItem(COOK_RESUME_KEY, JSON.stringify({ ...entry, at: Date.now() }));
+      else localStorage.removeItem(COOK_RESUME_KEY);
+    } catch {}
+  }
+  /** After the first load: reopen a cooking dialog that a reload interrupted. */
+  async _cookResume() {
+    if (this._cookResumeTried) return;
+    this._cookResumeTried = true;
+    let saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(COOK_RESUME_KEY) || "null");
+    } catch {}
+    if (!saved || typeof saved.slug !== "string" || !saved.slug) return;
+    if (!(Date.now() - Number(saved.at) < COOK_RESUME_MAX_AGE_MS)) {
+      try {
+        localStorage.removeItem(COOK_RESUME_KEY);
+      } catch {}
+      return;
+    }
+    // Another card on the dashboard (a different mode) leaves it to the card that was cooking.
+    if ((saved.mode || "") !== (this._config?.mode || "")) return;
+    // The first card to claim it reopens it; the cooking dialog writes it back on its first render.
+    try {
+      localStorage.removeItem(COOK_RESUME_KEY);
+    } catch {}
+    if (this._modal) return;
+    await this._openRecipe(saved.slug);
+    if (this._modal !== "recipe" || this._detail?.slug !== saved.slug) return;
+    const count = asArray(this._detail.recipeInstructions).length;
+    if (!count) return;
+    if (Number(saved.servings) > 0) this._servingsSet(Number(saved.servings), { notify: false });
+    this._modal = "cook";
+    this._cookIndex = Math.min(Math.max(0, Math.trunc(Number(saved.step)) || 0), count - 1);
+    this._timerError = "";
+    this._flash(this.t("cookResumed", { step: this._cookIndex + 1 }));
   }
   async _openRecipe(slug) {
     if (!slug) return;

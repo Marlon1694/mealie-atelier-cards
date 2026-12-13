@@ -1504,5 +1504,6 @@
   "shoppingScaleUnsupportedFactor": "Your version of Mealie Atelier Bridge adds the amounts as written in the recipe. From version 0.13.0 on, the scaled amounts go on the list.",
   "planNoteLabel": "Or plan a meal without a recipe",
   "planNotePlaceholder": "e.g. order pizza",
-  "planNoteKept": "A recipe is selected and will be planned."
+  "planNoteKept": "A recipe is selected and will be planned.",
+  "cookResumed": "Back where you left off: step {step}"
 }
